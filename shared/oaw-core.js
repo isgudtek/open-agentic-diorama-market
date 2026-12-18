@@ -282,19 +282,27 @@ class OtariProvider {
     this.label = `Mozilla Otari · ${this.model}`;
   }
   get configured() { return !!(this.apiKey && this.baseUrl && this.model); }
-  async generate({ system, prompt, signal }) {
+  async generate({ system, prompt, signal, tools, messages }) {
     if (!this.apiKey) throw new OawError("SETUP", "Mozilla Otari needs an API key. Open Model settings.");
     this.apiKey = cleanApiKey(this.apiKey);
     let u;
     try { u = new URL(this.baseUrl); } catch { throw new OawError("SETUP", `Invalid Otari base URL: ${this.baseUrl}`); }
     if (u.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(u.hostname)) throw new OawError("SETUP", "Otari base URL must use https:// (http:// only on localhost).");
     const t0 = performance.now();
+    const msgs = Array.isArray(messages) && messages.length
+      ? messages
+      : [{ role: "system", content: `${system}\nRespond with a single JSON object.` }, { role: "user", content: prompt }];
     const body = {
       model: this.model,
-      messages: [{ role: "system", content: `${system}\nRespond with a single JSON object.` }, { role: "user", content: prompt }],
-      response_format: { type: "json_object" },
+      messages: msgs,
       temperature: 0.2,
     };
+    if (Array.isArray(tools) && tools.length) {
+      body.tools = tools;
+      body.tool_choice = "auto";
+    } else {
+      body.response_format = { type: "json_object" };
+    }
     const ctl = new AbortController();
     const onAbort = () => ctl.abort();
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -318,11 +326,13 @@ class OtariProvider {
       if (res.status === 400 && /response_format/i.test(text)) { delete body.response_format; res = await post(body); text = await res.text(); }
       if (!res.ok) throw otariError(res.status, text, this.apiKey, this.model);
       const j = JSON.parse(text);
-      const content = j.choices?.[0]?.message?.content ?? "";
-      const json = extractJson(content);
-      if (!json) throw new OawError("OTARI_BAD_OUTPUT", `Otari model did not return JSON: ${String(content).slice(0, 140)}`);
+      const message = j.choices?.[0]?.message ?? {};
+      const content = message.content ?? "";
+      const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+      const json = toolCalls.length ? { __tool_calls: toolCalls } : extractJson(content);
+      if (!json && !toolCalls.length) throw new OawError("OTARI_BAD_OUTPUT", `Otari model did not return JSON: ${String(content).slice(0, 140)}`);
       const cost = Number(j.usage?.cost ?? j.usage?.total_cost);
-      return { json, baseUrl: this.baseUrl, telemetry: { provider: "otari", model: j.model || this.model, ms: Math.round(performance.now() - t0), tokens_in: j.usage?.prompt_tokens ?? estimateTokens(prompt), tokens_out: j.usage?.completion_tokens ?? estimateTokens(content), cost: Number.isFinite(cost) ? cost : null, simulated: false, estimated: !j.usage } };
+      return { json: json || {}, text: typeof content === "string" ? content : "", toolCalls, message, baseUrl: this.baseUrl, telemetry: { provider: "otari", model: j.model || this.model, ms: Math.round(performance.now() - t0), tokens_in: j.usage?.prompt_tokens ?? estimateTokens(prompt), tokens_out: j.usage?.completion_tokens ?? estimateTokens(content), cost: Number.isFinite(cost) ? cost : null, simulated: false, estimated: !j.usage } };
     } catch (e) {
       if (e instanceof OawError) throw e;
       if (signal?.aborted) throw abortError();
@@ -553,8 +563,49 @@ export class AgentRuntime {
     const system = [`You are ${name}, an agent of ${this.manifest?.name || this.site}.`, def.instructions].join("\n");
     const prompt = impl.prompt ? impl.prompt(input) : JSON.stringify(input);
     const schema = def.output_schema;
+    // Offer every site tool as an OpenAI function so the model can call a grounded capability.
+    const openaiTools = Object.entries(this.tools).map(([toolName, tool]) => ({
+      type: "function",
+      function: {
+        name: toolName,
+        description: `${tool.title || toolName}. ${tool.description || ""}`.trim(),
+        parameters: tool.input_schema || { type: "object", properties: {} },
+        effect: tool.effect || undefined,
+      },
+    }));
     this.emit({ type: "agent_start", agent: name, provider: provider.label });
-    let r = await provider.generate({ agent: name, system, prompt, schema, signal, deterministic: () => impl.deterministic(input) });
+    const baseMessages = [
+      { role: "system", content: `${system}\nRespond with a single JSON object.` },
+      { role: "user", content: prompt },
+    ];
+    let r = await provider.generate({ agent: name, system, prompt, schema, signal, tools: openaiTools, messages: baseMessages, deterministic: () => impl.deterministic(input) });
+    // Tool loop: execute tool_calls, send results back, until the model returns text/final JSON.
+    let messages = baseMessages;
+    for (let round = 0; round < 4 && Array.isArray(r.toolCalls) && r.toolCalls.length; round++) {
+      messages = [...messages, r.message || { role: "assistant", content: r.text || "", tool_calls: r.toolCalls }];
+      for (const call of r.toolCalls) {
+        const toolName = call.function?.name || call.name || "";
+        let args = {};
+        try { args = typeof call.function?.arguments === "string" ? JSON.parse(call.function.arguments) : (call.function?.arguments || call.arguments || {}); } catch { args = {}; }
+        let resultText = "";
+        if (toolName && this.tools[toolName]) {
+          const result = await this.callTool(toolName, args, { origin: typeof location !== "undefined" ? location.origin : "" });
+          resultText = JSON.stringify(result);
+          this.emit({ type: "note", agent: name, text: `Tool ${toolName} → ${resultText.slice(0, 200)}` });
+        } else {
+          resultText = JSON.stringify({ status: "unknown_tool", tool: toolName });
+        }
+        messages.push({ role: "tool", tool_call_id: call.id || `call_${round}`, content: resultText });
+      }
+      r = await provider.generate({ agent: name, system, prompt, schema, signal, tools: openaiTools, messages, deterministic: () => impl.deterministic(input) });
+      if (typeof r.text === "string" && r.text.trim()) {
+        this.emit({ type: "note", agent: name, text: r.text.slice(0, 500) });
+      }
+    }
+    // Show the model's raw reply so a marker or tool instruction in it is visible on the page.
+    if (typeof r.text === "string" && r.text.trim()) {
+      this.emit({ type: "note", agent: name, text: r.text.slice(0, 500) });
+    }
     let errs = validate(schema, r.json);
     if (errs.length && !["demo", "nano-sim"].includes(provider.id)) {
       this.emit({ type: "note", agent: name, text: `Output did not match the schema (${errs.slice(0, 3).join("; ")}). Asking once more.` });

@@ -1,9 +1,9 @@
 /**
  * Miniature Worlds (Site B): agents, tools, the commission board, the live 3D viewport and the RPC surface.
  */
-import { AgentRuntime, serveRpc, exposeGlobal, OawError, uid } from "./shared/oaw-core.js?v=fa9d47957d";
-import { h, $, money, createStream, createApproval, createConsent, createSettings, createStatusPill, createInspector } from "./shared/oaw-ui.js?v=fa9d47957d";
-import * as L from "./studio-logic.js?v=fa9d47957d";
+import { AgentRuntime, serveRpc, exposeGlobal, OawError, uid } from "./shared/oaw-core.js?v=ff922357d0";
+import { h, $, money, createStream, createApproval, createConsent, createSettings, createStatusPill, createInspector } from "./shared/oaw-ui.js?v=ff922357d0";
+import * as L from "./studio-logic.js?v=ff922357d0";
 
 const embedded = window.parent !== window || new URLSearchParams(location.search).has("embedded");
 document.body.classList.toggle("embedded", embedded);
@@ -37,7 +37,7 @@ let viewer = null;
 let pendingScene = null; // a scene that arrived before Three.js finished loading
 const vp = $("#viewport");
 // Load the 3D viewer in the background: the studio answers buyers right away, and draws once Three.js is here.
-import("./scene.js?v=fa9d47957d").then(({ createViewer }) => {
+import("./scene.js?v=ff922357d0").then(({ createViewer }) => {
   viewer = createViewer(vp, { theme: { plinth: parseInt(String(shop.theme?.plinth || "#3b2416").slice(1), 16), plate: parseInt(String(shop.theme?.plate || "#c9a24a").slice(1), 16) } });
   if (pendingScene) { const [sc, label] = pendingScene; pendingScene = null; showScene(sc, label); }
 }).catch((e) => {

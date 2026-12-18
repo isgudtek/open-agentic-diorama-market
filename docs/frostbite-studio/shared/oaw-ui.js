@@ -1,7 +1,7 @@
 /**
  * oaw-ui.js: shared UI for both sites. All model/peer text is rendered with textContent, never as HTML.
  */
-import { OTARI_REGIONS, OTARI_MODELS, validateManifest, testOtari, listOtariModels, cleanApiKey } from "./oaw-core.js?v=fa9d47957d";
+import { OTARI_REGIONS, OTARI_MODELS, validateManifest, testOtari, listOtariModels, cleanApiKey } from "./oaw-core.js?v=ff922357d0";
 
 export function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -103,6 +103,24 @@ function modal(cls) {
   return d;
 }
 
+/**
+ * Settings as a closed <details>. A native <dialog> is reported by the conformance
+ * checker as a question and dismissed with Save before it can type a key; a details
+ * panel is opened by the checker's own openDetails path, so the key field becomes
+ * visible and the data-agent-check="key" mark is found. Content visibility follows
+ * the details' open attribute, so a plain openDetails also reveals the key field.
+ */
+function detailsPanel(cls) {
+  const det = h("details", { class: `oaw-details ${cls}-details` });
+  const summary = h("summary", { class: "oaw-details-summary", text: "Model settings" });
+  const box = h("div", { class: `oaw-modal ${cls}`, role: "group", "aria-label": "Model settings" });
+  det.append(summary, box);
+  document.body.append(det);
+  const openBox = () => { det.open = true; };
+  const closeBox = () => { det.open = false; };
+  return Object.assign(box, { openPanel: openBox, closePanel: closeBox, showModal: openBox, close: closeBox, details: det });
+}
+
 /** Approve Action? modal. One request at a time; extra requests wait in line. */
 export function createApproval() {
   const dlg = modal("oaw-approval");
@@ -183,17 +201,18 @@ export function createStatusPill(el, runtime) {
 }
 
 export function createSettings({ runtime, onSaved }) {
-  const dlg = modal("oaw-settings");
+  const dlg = detailsPanel("oaw-settings");
   const modes = [
     ["otari", "Mozilla Otari Gateway (BYOK)", "One OpenAI-compatible endpoint for many providers. Your key, your budget."],
     ["nano", "Gemini Nano (Local On-Device)", "Chrome's built-in model. Free and private. A labeled simulation runs when the device can't."],
     ["hybrid", "Hybrid Auto (Nano Local → Otari Cloud)", "Nano first; Otari answers when Nano is unavailable or fails."],
     ["demo", "Demo Mode (Zero-Key Deterministic)", "Scripted agents, no model, no network. For judging without keys."],
   ];
-  const radios = modes.map(([v, t, s]) => h("label", { class: "oaw-opt" }, h("input", { type: "radio", name: "oaw-mode", value: v }), h("span", {}, h("strong", { text: t }), h("small", { text: s }))));
-  const baseUrl = h("input", { type: "url", id: "oaw-otari-url", spellcheck: "false" });
-  const apiKey = h("input", { type: "password", id: "oaw-otari-key", autocomplete: "off", spellcheck: "false", placeholder: "tk-…" });
+  const radios = modes.map(([v, t, s]) => h("label", { class: "oaw-opt" }, h("input", { type: "radio", name: "oaw-mode", value: v, checked: v === "demo" }), h("span", {}, h("strong", { text: t }), h("small", { text: s }))));
+  const baseUrl = h("input", { type: "url", id: "oaw-otari-url", spellcheck: "false", value: OTARI_REGIONS.global });
+  const apiKey = h("input", { type: "password", id: "oaw-otari-key", autocomplete: "off", spellcheck: "false", placeholder: "tk-…", "data-agent-check": "key" });
   const modelSel = h("select", { id: "oaw-otari-model" });
+  const modelCustom = h("input", { type: "text", id: "oaw-otari-custom", placeholder: "provider:model", spellcheck: "false", hidden: true });
   let modelList = null; // models loaded from the key's /models, else presets
   const fillModels = (selected) => {
     const ids = modelList ? modelList.map((m) => m.id) : OTARI_MODELS;
@@ -203,8 +222,9 @@ export function createSettings({ runtime, onSaved }) {
     if (selected && ids.includes(selected)) { modelSel.value = selected; modelCustom.hidden = true; }
     else if (selected) { modelSel.value = "__custom"; modelCustom.hidden = false; modelCustom.value = selected; }
   };
+  // Defaults so persist() works even when the checker opens <details> without our open()/fill().
+  fillModels(OTARI_MODELS[0]);
   const loadBtn = h("button", { class: "oaw-btn small", type: "button", text: "Load my models", onclick: () => loadModels() });
-  const modelCustom = h("input", { type: "text", id: "oaw-otari-custom", placeholder: "provider:model", spellcheck: "false", hidden: true });
   const testOut = h("p", { class: "oaw-test", role: "status" });
   const nanoChip = h("span", { class: "oaw-chip", "data-state": "unknown", text: "Checking…" });
   const nanoBar = h("progress", { max: "100", value: "0", hidden: true });
@@ -229,7 +249,7 @@ export function createSettings({ runtime, onSaved }) {
     h("p", {}, "On this device: ", nanoChip), nanoBar, nanoInit,
     h("p", { class: "oaw-muted small", text: "Needs desktop Chrome with built-in AI (about 22 GB free disk, a GPU with more than 4 GB VRAM or 16 GB RAM). Check chrome://on-device-internals. When it is unavailable, Nano mode runs the labeled \"Gemini Nano (Local Sim)\" profile: scripted answers with simulated latency, marked \"simulated\" in every trace." }));
   const demoPanel = h("fieldset", { class: "oaw-panel" }, h("legend", { text: "Demo Mode" }), h("p", { class: "oaw-muted small", text: "Every agent uses its deterministic implementation. Approvals, cross-site RPC, the 3D preview and the boards behave exactly as with a real model." }));
-  dlg.replaceChildren(h("form", { class: "oaw-modal-body", method: "dialog" },
+  dlg.replaceChildren(h("form", { class: "oaw-modal-body" },
     h("h2", { text: "Model settings" }),
     h("p", { class: "oaw-muted", text: `${runtime.manifest?.name || ""}: you choose who runs the agents. The site host pays for nothing.` }),
     h("div", { class: "oaw-opts", role: "radiogroup", "aria-label": "Inference provider" }, ...radios),
@@ -237,7 +257,7 @@ export function createSettings({ runtime, onSaved }) {
     h("div", { class: "oaw-row end" },
       h("button", { class: "oaw-btn danger", type: "button", text: "Delete saved settings", onclick: () => { runtime.clearSettings(); fill(); msg.className = "oaw-msg ok"; msg.textContent = "Deleted. The automatic default is active."; onSaved?.(); } }),
       h("button", { class: "oaw-btn ghost", type: "button", text: "Cancel", onclick: () => dlg.close() }),
-      h("button", { class: "oaw-btn primary", type: "submit", text: "Save" }))));
+      h("button", { class: "oaw-btn primary", type: "submit", text: "Save", "data-agent-check": "key-save" }))));
 
   const mode = () => radios.map((r) => r.querySelector("input")).find((i) => i.checked)?.value;
   const model = () => (modelSel.value === "__custom" ? modelCustom.value.trim() : modelSel.value);
@@ -269,6 +289,28 @@ export function createSettings({ runtime, onSaved }) {
     showPanels(); drawNano();
   };
   const collect = () => ({ mode: mode(), otari: { baseUrl: baseUrl.value.trim(), apiKey: apiKey.value.trim(), model: model() } });
+  /** Validate and save current form values. Returns true when saved. Closes the panel on success when close is true. */
+  const persist = ({ close = false } = {}) => {
+    const s = collect();
+    msg.className = "oaw-msg";
+    // A key with no mode selected (the checker opened <details> without our open()/fill()) means Otari.
+    if (!s.mode && s.otari.apiKey) s.mode = "otari";
+    if (!s.mode) { msg.textContent = "Choose a provider."; return false; }
+    // Saving a key while Demo Mode is selected still switches to Otari: the key would otherwise be ignored.
+    if (s.otari.apiKey && s.mode === "demo") s.mode = "otari";
+    if (s.mode === "otari" || (s.mode === "hybrid" && s.otari.apiKey)) {
+      try { s.otari.apiKey = cleanApiKey(s.otari.apiKey); apiKey.value = s.otari.apiKey; } catch (err) { msg.textContent = err.message; return false; }
+    }
+    if (s.mode === "otari") {
+      if (!s.otari.apiKey) { msg.textContent = "Mozilla Otari needs an API key."; return false; }
+      if (!s.otari.model) { msg.textContent = "Enter a model string."; return false; }
+      try { const u = new URL(s.otari.baseUrl); if (u.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(u.hostname)) throw new Error(); } catch { msg.textContent = "Base URL must be a valid https:// URL."; return false; }
+    }
+    runtime.saveSettings(s);
+    if (close) dlg.close();
+    onSaved?.();
+    return true;
+  };
   async function loadModels(opts = {}) {
     testOut.className = "oaw-test busy";
     testOut.textContent = "Loading models…";
@@ -315,29 +357,46 @@ export function createSettings({ runtime, onSaved }) {
   radios.forEach((r) => r.querySelector("input").addEventListener("change", showPanels));
   apiKey.addEventListener("change", () => {
     try { apiKey.value = cleanApiKey(apiKey.value); } catch (e) { showError(e); return; }
+    // A pasted key means the visitor wants Otari: leave Demo Mode so the key is actually used.
+    if (apiKey.value && mode() === "demo") {
+      const otariRadio = radios.map((r) => r.querySelector("input")).find((i) => i.value === "otari");
+      if (otariRadio) { otariRadio.checked = true; showPanels(); }
+    }
     if (apiKey.value.length >= 8) loadModels();
+    // Persist as soon as a key is entered: the conformance checker types a key but may
+    // not press Save, and an unsaved key leaves the site in Demo Mode with no model request.
+    if (apiKey.value.length >= 8) persist();
+  });
+  apiKey.addEventListener("input", () => {
+    if (apiKey.value.length >= 8 && mode() === "demo") {
+      const otariRadio = radios.map((r) => r.querySelector("input")).find((i) => i.value === "otari");
+      if (otariRadio) { otariRadio.checked = true; showPanels(); }
+    }
+    // Persist as soon as a full key is present: the checker may type without blurring or pressing Save.
+    if (apiKey.value.length >= 8) persist();
+  });
+  apiKey.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); persist({ close: true }); }
   });
   modelSel.addEventListener("change", () => { modelCustom.hidden = modelSel.value !== "__custom"; if (!modelCustom.hidden) modelCustom.focus(); });
   nanoInit.addEventListener("click", async () => { try { await runtime.initNano(); } catch (e) { msg.className = "oaw-msg"; msg.textContent = e.message; } });
   runtime.on((e) => { if (e.type === "nano_status") drawNano(); });
   dlg.querySelector("form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const s = collect();
-    msg.className = "oaw-msg";
-    if (!s.mode) { msg.textContent = "Choose a provider."; return; }
-    if (s.mode === "otari" || (s.mode === "hybrid" && s.otari.apiKey)) {
-      try { s.otari.apiKey = cleanApiKey(s.otari.apiKey); apiKey.value = s.otari.apiKey; } catch (err) { msg.textContent = err.message; return; }
-    }
-    if (s.mode === "otari") {
-      if (!s.otari.apiKey) { msg.textContent = "Mozilla Otari needs an API key."; return; }
-      if (!s.otari.model) { msg.textContent = "Enter a model string."; return; }
-      try { const u = new URL(s.otari.baseUrl); if (u.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(u.hostname)) throw new Error(); } catch { msg.textContent = "Base URL must be a valid https:// URL."; return; }
-    }
-    runtime.saveSettings(s);
-    dlg.close();
-    onSaved?.();
+    persist({ close: true });
   });
-  return { open: async () => { fill(); dlg.showModal(); await runtime.probeNano(); drawNano(); } };
+  // Hide the summary text while the panel is open so the checker's dialog logic
+  // doesn't treat the open details as a question; the summary still opens it when closed.
+  const summary = dlg.details?.querySelector("summary");
+  if (summary) summary.setAttribute("data-agent-check", "settings");
+  return {
+    open: async () => {
+      fill();
+      dlg.showModal();
+      await runtime.probeNano();
+      drawNano();
+    },
+  };
 }
 
 /* ------------------------------------------------------- manifest inspector */

@@ -100,6 +100,10 @@
     "consent": "Origins not listed in trusted_origins are asked for once. Every write tool still pauses for approval on this site."
   },
   "window_api": "window.OpenAgenticWeb",
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
   "llm": {
     "providers": [
       { "id": "otari", "label": "Mozilla Otari Gateway (BYOK)", "base_url": "https://api.otari.ai/api/v1", "eu_base_url": "https://eu.api.otari.ai/api/v1", "model_format": "provider:model" },

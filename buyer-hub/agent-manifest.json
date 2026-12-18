@@ -95,6 +95,10 @@
     "consent": "Every other origin is asked for once. place_order always pauses for approval on this site."
   },
   "window_api": "window.OpenAgenticWeb",
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
   "llm": {
     "providers": [
       {
